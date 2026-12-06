@@ -6,8 +6,9 @@
     "is_bot",
     "method_code"
   ],
-  "contamination": 0.15,
-  "n_samples": 3000,
+  "contamination": 0.12,
+  "n_samples": 10000,
+  "data_source": "/home/haikal/Documents/abd-project/MonitoringAccessLogWebServer-apps/storage/logs/access.log",
   "sklearn_used": true,
   "clusters": {
     "-1": [

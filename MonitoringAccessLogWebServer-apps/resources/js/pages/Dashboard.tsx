@@ -7,6 +7,8 @@ import {
     BarChart2,
     Bot,
     CheckCircle,
+    ChevronLeft,
+    ChevronRight,
     ChevronUp,
     ChevronsUpDown,
     Filter,
@@ -20,7 +22,7 @@ import {
     X,
     Zap,
 } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import worldJson from '../assets/world.json';
 
 // Register world map once at module level
@@ -155,9 +157,11 @@ export default function Dashboard({
     const isFiltered = country !== 'ALL';
 
     // Isolation Forest table state
+    const PAGE_SIZE = 50;
     const [filterLabel, setFilterLabel] = useState<'ALL' | 'ANOMALY' | 'NORMAL'>('ALL');
     const [search, setSearch] = useState('');
     const [sortAsc, setSortAsc] = useState(true);
+    const [currentPage, setCurrentPage] = useState(1);
 
     // Interactive Anomaly Predictor Modal state
     const [isPredictorOpen, setIsPredictorOpen] = useState(false);
@@ -551,6 +555,23 @@ export default function Dashboard({
             .sort((a, b) => (sortAsc ? a.anomalyScore - b.anomalyScore : b.anomalyScore - a.anomalyScore));
     }, [isolationForest, country, filterLabel, search, sortAsc]);
 
+    const totalPages = Math.max(1, Math.ceil(isoRows.length / PAGE_SIZE));
+
+    useEffect(() => {
+        setCurrentPage(1);
+    }, [country, filterLabel, search, sortAsc]);
+
+    useEffect(() => {
+        if (currentPage > totalPages) {
+            setCurrentPage(totalPages);
+        }
+    }, [currentPage, totalPages]);
+
+    const paginatedIsoRows = useMemo(() => {
+        const start = (currentPage - 1) * PAGE_SIZE;
+        return isoRows.slice(start, start + PAGE_SIZE);
+    }, [isoRows, currentPage]);
+
     const isoStats = useMemo(() => {
         const base =
             country === 'ALL'
@@ -860,8 +881,8 @@ export default function Dashboard({
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-800/60 text-xs">
-                                {isoRows.length > 0 ? (
-                                    isoRows.map((row) => {
+                                {paginatedIsoRows.length > 0 ? (
+                                    paginatedIsoRows.map((row) => {
                                         const isAnomaly = row.prediction === -1;
                                         return (
                                             <tr
@@ -974,6 +995,66 @@ export default function Dashboard({
                             </tbody>
                         </table>
                     </div>
+
+                    {/* Pagination Controls */}
+                    {isoRows.length > 0 && (
+                        <div className="mt-4 flex flex-col items-center justify-between gap-3 border-t border-slate-800/80 pt-4 text-xs text-slate-400 sm:flex-row">
+                            <div className="font-mono tabular-nums">
+                                Menampilkan{' '}
+                                <span className="font-semibold text-slate-200">
+                                    {((currentPage - 1) * PAGE_SIZE + 1).toLocaleString('id-ID')}
+                                </span>
+                                –
+                                <span className="font-semibold text-slate-200">
+                                    {Math.min(currentPage * PAGE_SIZE, isoRows.length).toLocaleString('id-ID')}
+                                </span>{' '}
+                                dari{' '}
+                                <span className="font-semibold text-slate-200">
+                                    {isoRows.length.toLocaleString('id-ID')}
+                                </span>{' '}
+                                request
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setCurrentPage(1)}
+                                    disabled={currentPage === 1}
+                                    className="cursor-pointer rounded-md border border-slate-800 bg-slate-950/90 px-2.5 py-1 font-mono text-slate-300 transition-colors hover:border-slate-700 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                    Awal
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                                    disabled={currentPage === 1}
+                                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-800 bg-slate-950/90 px-2.5 py-1 font-mono text-slate-300 transition-colors hover:border-slate-700 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                    <ChevronLeft className="h-3.5 w-3.5" />
+                                    <span>Prev</span>
+                                </button>
+                                <span className="px-2 font-mono tabular-nums text-slate-300">
+                                    Halaman {currentPage.toLocaleString('id-ID')} / {totalPages.toLocaleString('id-ID')}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                                    disabled={currentPage === totalPages}
+                                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-800 bg-slate-950/90 px-2.5 py-1 font-mono text-slate-300 transition-colors hover:border-slate-700 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                    <span>Next</span>
+                                    <ChevronRight className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setCurrentPage(totalPages)}
+                                    disabled={currentPage === totalPages}
+                                    className="cursor-pointer rounded-md border border-slate-800 bg-slate-950/90 px-2.5 py-1 font-mono text-slate-300 transition-colors hover:border-slate-700 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                    Akhir
+                                </button>
+                            </div>
+                        </div>
+                    )}
                 </section>
 
                 {/* ── Section 4 & 5: URL Chart + Traffic Chart ── */}
