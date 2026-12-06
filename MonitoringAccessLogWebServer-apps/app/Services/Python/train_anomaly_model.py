@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """
 train_anomaly_model.py — Train Isolation Forest Model for Web Request Anomaly Detection
-Saves trained model to app/Services/Python/model/anomaly_model.pkl
+Trains from access.log (with fallback to synthetic data) and saves model to
+app/Services/Python/model/anomaly_model.pkl
 """
 
-import os
-import sys
+import argparse
+from collections import Counter
+from datetime import datetime
 import json
+import os
 import random
+import re
 
 try:
     import numpy as np
@@ -21,6 +25,28 @@ except ImportError:
 MODEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model")
 MODEL_PATH = os.path.join(MODEL_DIR, "anomaly_model.pkl")
 META_PATH = os.path.join(MODEL_DIR, "model_meta.json")
+DEFAULT_LOG_PATH = os.path.abspath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "storage", "logs", "access.log")
+)
+
+LOG_PATTERN = re.compile(
+    r'(?P<ip>\S+)\s+'
+    r'\S+\s+'
+    r'\S+\s+'
+    r'\[(?P<datetime>[^\]]+)\]\s+'
+    r'"(?P<method>\S+)\s+'
+    r'(?P<url>\S+)\s+'
+    r'\S+"\s+'
+    r'(?P<status>\d{3})\s+'
+    r'(?P<size>\S+)\s+'
+    r'"(?P<referer>[^"]*)"\s+'
+    r'"(?P<user_agent>[^"]*)"'
+)
+
+BOT_REGEX = re.compile(
+    r'(bot|crawl|spider|slurp|curl|wget|python|http-client|headless|scanner|nessus|nikto|sqlmap|postman)',
+    re.IGNORECASE
+)
 
 METHOD_MAP = {
     "GET": 0,
@@ -29,10 +55,52 @@ METHOD_MAP = {
     "DELETE": 3,
     "HEAD": 4,
     "OPTIONS": 5,
+    "PATCH": 6,
 }
+
 
 def get_method_code(method: str) -> int:
     return METHOD_MAP.get(str(method).upper(), 6)
+
+
+def extract_features_from_log(log_path: str) -> list:
+    """
+    Parses access.log and extracts feature vectors:
+    [status_code, request_rate, bytes_sent, is_bot, method_code]
+    where request_rate is requests per minute for each IP.
+    """
+    parsed_rows = []
+    ip_minute_counts = Counter()
+
+    with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
+        for line in f:
+            m = LOG_PATTERN.match(line.strip())
+            if not m:
+                continue
+
+            ip = m.group("ip")
+            dt_raw = m.group("datetime").split()[0]
+            try:
+                dt = datetime.strptime(dt_raw, "%d/%b/%Y:%H:%M:%S")
+                minute_bucket = dt.strftime("%Y-%m-%d %H:%M")
+            except ValueError:
+                minute_bucket = dt_raw[:17]
+
+            status = int(m.group("status"))
+            size_raw = m.group("size")
+            bytes_sent = int(size_raw) if size_raw.isdigit() else 0
+            is_bot = 1 if BOT_REGEX.search(m.group("user_agent")) else 0
+            method_code = get_method_code(m.group("method"))
+
+            ip_minute_counts[(ip, minute_bucket)] += 1
+            parsed_rows.append((ip, minute_bucket, status, bytes_sent, is_bot, method_code))
+
+    features = []
+    for ip, minute_bucket, status, bytes_sent, is_bot, method_code in parsed_rows:
+        rate = float(ip_minute_counts[(ip, minute_bucket)])
+        features.append([status, rate, bytes_sent, is_bot, method_code])
+
+    return features
 
 
 def generate_synthetic_training_data(n_samples: int = 2000):
@@ -86,15 +154,26 @@ def generate_synthetic_training_data(n_samples: int = 2000):
     return features
 
 
-def train_model():
+def train_model(log_path: str = DEFAULT_LOG_PATH, contamination: float = 0.12):
     os.makedirs(MODEL_DIR, exist_ok=True)
-    features = generate_synthetic_training_data(3000)
+    data_source = "synthetic"
+    features = []
+
+    if log_path and os.path.isfile(log_path):
+        features = extract_features_from_log(log_path)
+        if features:
+            data_source = log_path
+            print(f"Extracted {len(features)} feature vectors from: {log_path}")
+
+    if not features:
+        features = generate_synthetic_training_data(3000)
+        print(f"Falling back to {len(features)} synthetic training samples.")
 
     if SKLEARN_AVAILABLE:
         X = np.array(features)
         model = IsolationForest(
             n_estimators=100,
-            contamination=0.15,
+            contamination=contamination,
             random_state=42,
             n_jobs=-1
         )
@@ -120,8 +199,9 @@ def train_model():
     # Save metadata
     meta = {
         "features": ["status_code", "request_rate", "bytes_sent", "is_bot", "method_code"],
-        "contamination": 0.15,
+        "contamination": contamination,
         "n_samples": len(features),
+        "data_source": data_source,
         "sklearn_used": SKLEARN_AVAILABLE,
         "clusters": {
             "-1": [
@@ -141,4 +221,8 @@ def train_model():
 
 
 if __name__ == "__main__":
-    train_model()
+    parser = argparse.ArgumentParser(description="Train Isolation Forest anomaly model")
+    parser.add_argument("--log", default=DEFAULT_LOG_PATH, help="Path to access.log")
+    parser.add_argument("--contamination", type=float, default=0.12, help="Expected anomaly ratio")
+    args = parser.parse_args()
+    train_model(log_path=args.log, contamination=args.contamination)

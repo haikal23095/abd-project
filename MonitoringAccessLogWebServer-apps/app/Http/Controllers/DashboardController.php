@@ -79,10 +79,17 @@ class DashboardController extends Controller
 
         $mmdbValid = is_file($mmdbPath) ? $mmdbPath : '';
 
-        // mtime masuk key → log berubah, cache otomatis stale
+        $sparkJsonPath = storage_path('app/spark_output/analytics_spark.json');
+        $useSpark = ($country === null) && is_file($sparkJsonPath);
+
+        // mtime masuk key → log atau hasil Spark berubah, cache otomatis stale
+        $mtimePart = $useSpark
+            ? 'spark:' . filemtime($sparkJsonPath)
+            : md5($logPath) . filemtime($logPath);
+
         $key = sprintf(
             'analytics:%s:%s',
-            md5($logPath) . filemtime($logPath),
+            $mtimePart,
             $country ?? 'ALL'
         );
 
@@ -91,10 +98,19 @@ class DashboardController extends Controller
         }
 
         try {
-            $raw  = $this->python->parseLog($logPath, $mmdbValid, $country ?? 'ALL');
+            if ($useSpark) {
+                $sparkRaw = json_decode((string) file_get_contents($sparkJsonPath), true);
+                if (is_array($sparkRaw) && isset($sparkRaw['metrics'])) {
+                    $raw = $sparkRaw;
+                } else {
+                    $raw = $this->python->parseLog($logPath, $mmdbValid, 'ALL');
+                }
+            } else {
+                $raw = $this->python->parseLog($logPath, $mmdbValid, $country ?? 'ALL');
+            }
             $data = $this->normalize($raw);
         } catch (Throwable $e) {
-            Log::error('Analytics: parse_log.py gagal', ['error' => $e->getMessage()]);
+            Log::error('Analytics: gagal memuat analytics', ['error' => $e->getMessage()]);
 
             return $this->failure('Gagal memproses log. Lihat storage/logs/laravel.log.');
         }
