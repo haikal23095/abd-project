@@ -176,21 +176,20 @@ export default function Dashboard({
     const [predictorResult, setPredictorResult] = useState<PredictResult | null>(null);
     const [predictorError, setPredictorError] = useState<string | null>(null);
 
-    // Dynamic Quick Filters derived from mapData
+    // Dynamic Quick Filters derived from mapData (all countries sorted by request count)
     const quickFilters = useMemo(() => {
-        const topFromMap = [...(mapData || [])]
+        const allFromMap = [...(mapData || [])]
             .sort((a, b) => (b.value[2] ?? 0) - (a.value[2] ?? 0))
-            .slice(0, 6)
             .map((d) => ({
                 code: d.countryCode.toUpperCase(),
-                label: `${d.countryCode.toUpperCase()} · ${d.name}`,
+                label: `${d.countryCode.toUpperCase()} · ${d.name} (${(d.value[2] ?? 0).toLocaleString('id-ID')})`,
             }));
 
-        const items = [{ code: 'ALL', label: 'ALL' }, ...topFromMap];
+        const items = [{ code: 'ALL', label: 'ALL · Semua Negara' }, ...allFromMap];
 
-        // Ensure currently filtered country is present in list if not in top 6
+        // Ensure currently filtered country is present in list if not in mapData
         if (country !== 'ALL' && !items.some((i) => i.code === country)) {
-            items.push({ code: country, label: `Negara ${country}` });
+            items.push({ code: country, label: `${country} · Negara ${country}` });
         }
 
         return items;
@@ -693,27 +692,37 @@ export default function Dashboard({
                         )}
                     </div>
 
-                    {/* Dynamic Quick Filter Bar */}
+                    {/* Dynamic Quick Filter Dropdown */}
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
-                        <span className="text-xs font-medium text-slate-400">Filter Cepat Negara:</span>
-                        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Quick filter negara">
-                            {quickFilters.map((f) => {
-                                const active = country === f.code;
-                                return (
-                                    <button
-                                        key={f.code}
-                                        type="button"
-                                        onClick={() => navigateTo(f.code)}
-                                        className={`shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-3 py-1.5 font-mono text-xs font-medium transition-colors ${
-                                            active
-                                                ? 'bg-sky-500 font-semibold text-slate-950 shadow-sm'
-                                                : 'border border-slate-800 bg-slate-950/80 text-slate-300 hover:border-slate-700 hover:text-slate-100'
-                                        }`}
-                                    >
+                        <label
+                            htmlFor="country-quick-filter"
+                            className="text-xs font-medium text-slate-400"
+                        >
+                            Filter Cepat Negara:
+                        </label>
+                        <div className="flex items-center gap-2">
+                            <select
+                                id="country-quick-filter"
+                                aria-label="Filter Cepat Negara"
+                                value={country}
+                                onChange={(e) => navigateTo(e.target.value)}
+                                className="cursor-pointer rounded-lg border border-slate-800 bg-slate-950/90 px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                            >
+                                {quickFilters.map((f) => (
+                                    <option key={f.code} value={f.code}>
                                         {f.label}
-                                    </button>
-                                );
-                            })}
+                                    </option>
+                                ))}
+                            </select>
+                            {isFiltered && (
+                                <button
+                                    type="button"
+                                    onClick={() => navigateTo('ALL')}
+                                    className="cursor-pointer rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 font-mono text-xs text-slate-300 transition-colors hover:border-slate-700 hover:text-slate-100"
+                                >
+                                    Reset
+                                </button>
+                            )}
                         </div>
                     </div>
                 </section>

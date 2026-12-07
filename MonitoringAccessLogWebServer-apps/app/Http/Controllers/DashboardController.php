@@ -80,7 +80,7 @@ class DashboardController extends Controller
         $mmdbValid = is_file($mmdbPath) ? $mmdbPath : '';
 
         $sparkJsonPath = storage_path('app/spark_output/analytics_spark.json');
-        $useSpark = ($country === null) && is_file($sparkJsonPath);
+        $useSpark = is_file($sparkJsonPath);
 
         // mtime masuk key → log atau hasil Spark berubah, cache otomatis stale
         $mtimePart = $useSpark
@@ -101,9 +101,11 @@ class DashboardController extends Controller
             if ($useSpark) {
                 $sparkRaw = json_decode((string) file_get_contents($sparkJsonPath), true);
                 if (is_array($sparkRaw) && isset($sparkRaw['metrics'])) {
-                    $raw = $sparkRaw;
+                    $raw = $country !== null
+                        ? $this->filterSparkByCountry($sparkRaw, $country)
+                        : $sparkRaw;
                 } else {
-                    $raw = $this->python->parseLog($logPath, $mmdbValid, 'ALL');
+                    $raw = $this->python->parseLog($logPath, $mmdbValid, $country ?? 'ALL');
                 }
             } else {
                 $raw = $this->python->parseLog($logPath, $mmdbValid, $country ?? 'ALL');
@@ -118,6 +120,75 @@ class DashboardController extends Controller
         Cache::put($key, $data, $cfg['cache_ttl'] ?? 300);
 
         return $data;
+    }
+
+    private function filterSparkByCountry(array $sparkRaw, string $country): array
+    {
+        $cc = strtoupper($country);
+        $samples = array_values(array_filter(
+            $sparkRaw['anomaly_samples'] ?? [],
+            fn ($s) => strtoupper((string) ($s['countryCode'] ?? $s['country_code'] ?? '')) === $cc
+        ));
+
+        $total = count($samples);
+        $botCount = 0;
+        $uniqueIps = [];
+        $urlCounts = [];
+        $dailyCounts = [];
+        $tsCounts = [];
+
+        foreach ($samples as $s) {
+            $ua = (string) ($s['userAgent'] ?? $s['user_agent'] ?? '');
+            if (preg_match('/(bot|crawl|spider|slurp|curl|wget|python|http-client|headless|scanner|nessus|nikto|sqlmap|postman)/i', $ua)) {
+                $botCount++;
+            }
+
+            $ip = (string) ($s['ip'] ?? '');
+            if ($ip !== '') {
+                $uniqueIps[$ip] = true;
+            }
+
+            $url = (string) ($s['url'] ?? '');
+            if ($url !== '') {
+                $urlCounts[$url] = ($urlCounts[$url] ?? 0) + 1;
+            }
+
+            $ts = (string) ($s['timestamp'] ?? '');
+            if ($ts !== '') {
+                $date = substr($ts, 0, 10);
+                $dailyCounts[$date] = ($dailyCounts[$date] ?? 0) + 1;
+                $tsCounts[$ts] = ($tsCounts[$ts] ?? 0) + 1;
+            }
+        }
+
+        arsort($urlCounts);
+        $topUrls = [];
+        foreach (array_slice($urlCounts, 0, 5, true) as $u => $cnt) {
+            $topUrls[] = ['url' => $u, 'count' => $cnt];
+        }
+
+        ksort($dailyCounts);
+        $dailyTraffic = [];
+        foreach ($dailyCounts as $d => $cnt) {
+            $dailyTraffic[] = ['date' => $d, 'requests' => $cnt];
+        }
+
+        $peakRps = ! empty($tsCounts) ? (float) max($tsCounts) : 0.0;
+
+        return [
+            'metrics' => [
+                'total_requests' => $total,
+                'bot_requests'   => $botCount,
+                'human_requests' => $total - $botCount,
+                'bot_ratio'      => $total > 0 ? round($botCount / $total, 4) : 0.0,
+                'peak_rps'       => $peakRps,
+                'unique_ips'     => count($uniqueIps),
+            ],
+            'geo_scatter'     => $sparkRaw['geo_scatter'] ?? [],
+            'top_urls'        => $topUrls,
+            'daily_traffic'   => $dailyTraffic,
+            'anomaly_samples' => $samples,
+        ];
     }
 
     private function normalize(array $raw): array
