@@ -210,8 +210,20 @@ def main():
                     pdf["method_code"].to_numpy(dtype=float),
                 ])
 
-                preds = model.predict(X)
-                scores = model.decision_function(X)
+                import re
+
+                preds = model.predict(X).copy()
+                scores = model.decision_function(X).copy()
+
+                # Sync hybrid rule with predict_anomaly.py: blatant probe URLs override normal
+                suspicious_url_re = re.compile(
+                    r'(\.(env|git|bak|sql|ini|conf)|wp-login|xmlrpc|phpmyadmin|admin|shell|cgi-bin|\.\./|\.\.\\|union\s+select|<script|alert\(|eval\()',
+                    re.IGNORECASE,
+                )
+                for idx_row, url_val in enumerate(pdf["url"]):
+                    if preds[idx_row] == 1 and suspicious_url_re.search(str(url_val)):
+                        preds[idx_row] = -1
+                        scores[idx_row] = min(float(scores[idx_row]), -0.15)
 
                 pdf["prediction"] = preds.astype(int)
                 pdf["anomaly_score"] = np.round(scores, 4)
